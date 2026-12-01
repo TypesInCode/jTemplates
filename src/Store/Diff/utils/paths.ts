@@ -8,6 +8,8 @@ import { PatternMatches, WILDCARD } from "../../../Utils/pattern";
 
 export const ROOT_ROUTE = "/";
 export const PROJECTION_PREFIX = "$projection_";
+/** The prefix of a root projection's status key: `$status_<key>`, beside its `$projection_<key>` */
+export const STATUS_PREFIX = "$status_";
 
 export const ROUTE_DELIMETER = "/";
 export const PROP_DELIMETER = ".";

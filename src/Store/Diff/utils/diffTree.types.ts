@@ -1,3 +1,5 @@
+import type { ThreadDefinition } from "../../../Utils/thread";
+
 /** A projection of the values at one or more paths, rerun when any of them changes */
 export type IReadsProjectionDefinition = {
   /**
@@ -6,6 +8,13 @@ export type IReadsProjectionDefinition = {
    * keyed by matched segment.
    */
   reads: string[],
+  /**
+   * Returns the output, or a thread (`ThreadDefinition`, the `Utils` barrel's `Thread`) that
+   * resolves with it: a job. A job's output is written when its thread ends with a result, and
+   * stays as it was until then, and when the thread ends with an error. A job whose reads change
+   * while it runs is cancelled, and this is called again. A projection that reads its own output
+   * can't return a thread.
+   */
   projection: { (...reads: any): any },
   /**
    * Promotes keyed values of the output to roots of their own: each outermost value this returns
@@ -38,6 +47,20 @@ export type IKeyedProjectionDefinition = {
 };
 
 export type IProjectionDefinition = IReadsProjectionDefinition | IKeyedProjectionDefinition;
+
+/**
+ * A root projection's status, kept by the tree at `$status_<key>` (`STATUS_PREFIX`) beside its
+ * output:
+ * - `running` while a job runs in any projection it depends on, itself included: its output is
+ *   the last one, of values that have since changed.
+ * - `error` when none runs and one of them ended its last job with an error.
+ * - `ready` otherwise; always, for a projection with no job upstream.
+ */
+export interface IProjectionStatus {
+  state: "ready" | "running" | "error";
+  /** Why, when `state` is `error`: the message of what the job ended with */
+  error?: string;
+}
 
 export type IProjectionDefinitions = {
   [key: string]: IProjectionDefinition
@@ -86,6 +109,17 @@ export type IProjection = {
   sources?: (IReadSource | undefined)[],
   /** Set for a keyed projection, whose one read is the record it maps */
   keyed?: IKeyedState,
+  /** The thread its last run returned, while it runs: its job */
+  job?: ThreadDefinition<any, any>,
+  /** What its last job ended with, when that was an error */
+  error?: { reason: unknown },
+  /**
+   * Its job ended outside a run, and no run has followed: the projections that read it haven't
+   * seen its result, so they are still `running`
+   */
+  unread?: boolean,
+  /** The projections whose outputs its reads overlap, as of the order `Projections.Run` last built */
+  deps?: IProjection[],
   keyFunc?: { (obj: any): string | undefined }
 }
 

@@ -74,7 +74,7 @@ interface IThreadContext {
 /**
  * The maximum time allowed for work execution in milliseconds
  */
-const workTimeMs = 16;
+const workTimeMs = typeof window === "undefined" ? 50 : 16;
 
 /**
  * Queue of thread contexts that need processing
@@ -282,4 +282,140 @@ export function ThreadAsync(callback: ThreadCallback) {
       Thread(resolve);
     })
   );
+}
+
+/** What a `ThreadDefinition`'s callback is given, after its data, to run the thread with */
+export interface IThreadControls<T> {
+  /**
+   * Adds work to the thread: `Schedule`, with the work skipped once the thread has ended. Call it
+   * only from the thread's own code (the callback given to the constructor, and the work it
+   * schedules), where it adds before the work the thread has left, in the order scheduled, so
+   * work that schedules work runs depth first. The slice's time is checked between callbacks, so
+   * each should take well under a slice.
+   */
+  schedule(callback: () => void): void;
+  /**
+   * Ends the thread with its result, at once: the work it has left is skipped. To end after the
+   * work, schedule the call after it. A thread whose work runs out without it ends with
+   * undefined.
+   */
+  resolve(value: T): void;
+  /** Ends the thread with an error: the work it has left is skipped */
+  error(reason: unknown): void;
+}
+
+/** How a thread ended: with `resolve`, with `Cancel`, or with `error` */
+export type ThreadStatus = "RESULT" | "CANCELLED" | "ERROR";
+
+/**
+ * Called once when a thread ends, with its result (`RESULT`), its error (`ERROR`) or
+ * undefined (`CANCELLED`)
+ */
+export type ThreadEndCallback = (data: any, status: ThreadStatus) => void;
+
+/** A `ThreadDefinition`'s callback: the thread's data, then its controls */
+export type ThreadWork<T, D extends unknown[]> = (...args: [...data: D, controls: IThreadControls<T>]) => void;
+
+/**
+ * Work run in slices: other tasks run between them, and other threads take turns with it.
+ * Exported to apps as `Thread` (the `Utils` barrel).
+ *
+ * - **It attaches to the thread it is made in**, as `Thread` does. Made outside any thread, its
+ *   callback runs in the constructor, with the data and the thread's controls, and the work it
+ *   cuts off with `schedule` runs in slices of a context of its own, the first in a microtask;
+ *   with nothing scheduled, it has ended when the constructor returns. Made inside a thread's
+ *   work, its callback is that thread's next work, and what it schedules runs before the work
+ *   that thread has left: threads nest.
+ * - **It ends once**, and its `OnEnd` callbacks are called: with `resolve`'s value (`RESULT`),
+ *   with `error` (`ERROR`) or with `Cancel` (`CANCELLED`), each skipping the work it has left;
+ *   or, when its work runs out first, with undefined (`RESULT`). Anything after that does
+ *   nothing. Ending a thread doesn't end the threads made inside it.
+ * - **A callback that throws** ends the thread as `error(thrown)` does, so the scheduler, and
+ *   the other threads, still run.
+ *
+ * Under `SYNC_SCHEDULING` the scheduled work runs inside the constructor too, so a thread made
+ * outside any other has ended when it returns.
+ *
+ * @example
+ * const thread = new ThreadDefinition(rows, (rows: Row[], { schedule, resolve }: IThreadControls<number[]>) => {
+ *   const costs: number[] = [];
+ *   for (const row of rows)
+ *     schedule(() => { costs.push(Cost(row)); });
+ *
+ *   schedule(() => resolve(costs));   // the result, once the work above has run
+ * });
+ * thread.OnEnd((data, status) => status === "RESULT" && Show(data));
+ */
+export class ThreadDefinition<T = unknown, D extends unknown[] = []> {
+  private status: ThreadStatus | undefined;
+  private data: unknown;
+  private callbacks: ThreadEndCallback[] = [];
+
+  /**
+   * @param args The data, then the callback (`ThreadWork`), which is called with the data and
+   *   the thread's controls.
+   */
+  constructor(...args: [...data: D, callback: ThreadWork<T, D>]) {
+    const callback = args[args.length - 1] as ThreadWork<T, D>;
+    const data = args.slice(0, -1) as D;
+
+    const controls: IThreadControls<T> = {
+      schedule: (work: () => void) => Schedule(() => this.Run(work)),
+      resolve: (value) => this.End(value, "RESULT"),
+      error: (reason) => this.End(reason, "ERROR"),
+    };
+
+    Thread(() => {
+      this.Run(() => callback(...data, controls));
+      // After the work scheduled above: a thread that didn't end itself ends with undefined
+      Thread(() => this.End(undefined, "RESULT"));
+    });
+  }
+
+  /**
+   * Runs a piece of the thread's work, unless it has ended. A throw ends the thread as an error
+   * here: one that left `DoWork` would leave the scheduler with this context current and its
+   * queue marked as running, and nothing scheduled after it would run.
+   */
+  private Run(work: () => void) {
+    if (this.status !== undefined)
+      return;
+
+    try {
+      work();
+    }
+    catch (err) {
+      this.End(err, "ERROR");
+    }
+  }
+
+  /**
+   * Calls back when the thread ends, in the slice and the thread context it ends in. On a thread
+   * that has already ended, it is called at once, before this returns.
+   */
+  OnEnd(callback: ThreadEndCallback) {
+    if (this.status === undefined)
+      this.callbacks.push(callback);
+    else
+      callback(this.data, this.status);
+  }
+
+  /** Ends the thread from outside: the work it has left is skipped, and it ends as `CANCELLED` */
+  Cancel() {
+    this.End(undefined, "CANCELLED");
+  }
+
+  private End(data: unknown, status: ThreadStatus) {
+    if (this.status !== undefined)
+      return;
+
+    this.status = status;
+    this.data = data;
+
+    const callbacks = this.callbacks;
+    this.callbacks = [];
+
+    for (let x = 0; x < callbacks.length; x++)
+      callbacks[x](data, status);
+  }
 }

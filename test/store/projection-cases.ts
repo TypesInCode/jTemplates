@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import type { IProjectionDefinitions, IRouteDefinitions } from "../../src/Store/Diff";
+import { IThreadControls, ThreadDefinition } from "../../src/Utils/thread";
+import { WaitFor } from "./worker-shim";
 
 // Store wiring for DiffTree projections, shared by StoreSync (projection-test.ts) and
 // StoreAsync (projection-test-async.ts). Every store call is awaited, so the same cases run
@@ -24,6 +26,22 @@ export const projections: IProjectionDefinitions = {
   doubled: {
     reads: [`$projection_total`],
     projection: (total: number) => total * 2,
+  },
+  // A job: its output is written when its thread ends
+  ids: {
+    reads: ["items"],
+    projection: (items: any[]) => new ThreadDefinition(items, (items: any[], { schedule, resolve }: IThreadControls<string[]>) => {
+      const ids: string[] = [];
+      for (const item of items)
+        schedule(() => { ids.push(item._id); });
+
+      schedule(() => resolve(ids));
+    }),
+  },
+  idCount: {
+    reads: [`$projection_ids`],
+    // Called before the job's first result, with nothing
+    projection: (ids: string[] | undefined) => ids?.length ?? 0,
   },
 };
 
@@ -64,6 +82,21 @@ export function projectionCases(name: string, create: () => ProjectionStore) {
       await store.Write([{ _id: "a" }, { _id: "b" }], "items");
 
       expect(await store.Get("$projection_doubled")).toBe(4);
+    });
+
+    it("delivers a job's output, and what reads it, when its thread ends", async () => {
+      const store = newStore();
+      await store.Write([{ _id: "a" }, { _id: "b" }], "items");
+      await WaitFor(() => {
+        expect(store.Get("$projection_ids")).toEqual(["a", "b"]);
+        expect(store.Get("$projection_idCount")).toBe(2);
+      });
+
+      await store.Push("items", { _id: "c" });
+      await WaitFor(() => {
+        expect(store.Get("$projection_ids")).toEqual(["a", "b", "c"]);
+        expect(store.Get("$projection_idCount")).toBe(3);
+      });
     });
   });
 }

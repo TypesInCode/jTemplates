@@ -78,6 +78,15 @@ and its stores share theirs from a file both import, and `Host` checks the tree 
 
 ### DiffTree
 
+- **Projections as jobs, and a status per root projection (phases 1 to 3 built, not released):** a projection that returns a
+  `Thread` (`ThreadDefinition` in `Utils/thread.ts`: work in slices, an end callback, `Cancel`) writes its
+  output when the thread ends with a result, and is cancelled when its reads change; the tree keeps
+  `$status_<key>` (`ready`, `running`, `error`) for every root projection
+  ([docs/proposals/diff-tree-jobs.md](docs/proposals/diff-tree-jobs.md)). Built: `Utils/scheduling.ts`
+  off `window`, so the scheduler loads in a worker, the `Thread` class, jobs in `Projections.Run`,
+  `ObservableDiffTree.OnSettled`, and the statuses. A tree's first commit now carries a `$status_<key>` per
+  root projection. builder-app's trace worker is built on a copy of it (phase 4): a trace in the browser,
+  then a release.
 - **Promoted keys, edges** (`Projections.Promote`, `utils/projections.ts`):
   - `<output>_<key>` can collide with another projection's output (`$projection_a` promoting key `b_c`
     against a projection named `a_b` promoting `c`); nothing checks.

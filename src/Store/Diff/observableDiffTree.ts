@@ -27,6 +27,9 @@ interface ISubscription {
  *   a change to this one, or a commit, during its delivery throws. Values are shared with the
  *   tree, never cloned: treat them as read-only.
  * - When a subscriber throws, the others still get the commit, and `Commit()` throws the first error.
+ * - **A job settles outside `RunProjections()`** (a projection that returned a thread, when the
+ *   thread ends). The tree writes its output and calls `OnSettled`; it doesn't run the projections
+ *   that read it, or commit. A `HostPublisher` and a `StoreSync` on a tree of its own do both.
  *
  * @example
  * const tree = new ObservableDiffTree({ keyFunc, routes });
@@ -39,6 +42,7 @@ export class ObservableDiffTree extends DiffTree {
   private seq = 0;
   /** How many deliveries are running: changes and commits throw while it isn't 0 */
   private delivering = 0;
+  private settled = new Set<() => void>();
 
   /** The endpoint the tree was built for, which `DiffTreeEndpoint.Host` checks */
   readonly Endpoint?: IDiffTreeEndpoint;
@@ -208,6 +212,23 @@ export class ObservableDiffTree extends DiffTree {
       else
         signal?.addEventListener("abort", onAbort, { once: true });
     });
+  }
+
+  /**
+   * Calls back after a job's thread ended outside `RunProjections`, with its output written or
+   * its error kept: run the projections and commit then, or with the owner's next commit.
+   * @returns A function that removes the callback.
+   */
+  OnSettled(callback: () => void) {
+    // A set holds a callback once: each registration gets a function of its own
+    const registered = () => callback();
+    this.settled.add(registered);
+    return () => { this.settled.delete(registered); };
+  }
+
+  protected Settled() {
+    for (const callback of Array.from(this.settled))
+      callback();
   }
 
   /** Ends every subscription made with this `group`; see `ISubscribeOptions.group` */

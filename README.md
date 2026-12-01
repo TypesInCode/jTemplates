@@ -107,6 +107,7 @@ class TaskList extends Component {
 - [Examples](examples/)
   - [smart-tasks](examples/smart-tasks/) — a task manager: components, events, and filtering
   - [real_time_dashboard](examples/real_time_dashboard/) — a live-updating dashboard with stores and injected services
+  - [worker_state_lab](examples/worker_state_lab/) — a telemetry pipeline covering `StoreAsync`, worker-to-worker follow, projections, opaque roots, demand roots, and restarts
   - [tutorial_project](examples/tutorial_project/) — the working projects from the tutorials
 
 ## License

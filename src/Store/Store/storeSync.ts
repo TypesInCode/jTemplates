@@ -80,6 +80,8 @@ export class StoreSync extends Store {
    */
   private diff!: ObservableDiffTree;
   private unsubscribe?: () => void;
+  /** Removes the callback for a job settling in a tree nothing hosts */
+  private stopSettled?: () => void;
   /** The lease the store owns, when it was given one */
   private lease?: ILocalLease;
   private stopLease?: () => void;
@@ -125,6 +127,8 @@ export class StoreSync extends Store {
 
     this.diff = tree as ObservableDiffTree | undefined ?? new ObservableDiffTree({ keyFunc: options.keyFunc, opaque: options.opaque });
     this.unsubscribe = this.diff.Subscribe({ roots: this.roots }, post => this.UpdateRootMap(post.diff));
+    // Nothing hosts this tree: a job that settles in it is the store's to run projections and commit for
+    this.stopSettled = this.diff.OnSettled(() => this.Sync());
   }
 
   /**
@@ -207,6 +211,8 @@ export class StoreSync extends Store {
     this.stopLease = undefined;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    this.stopSettled?.();
+    this.stopSettled = undefined;
     this.lease?.Release();
   }
 

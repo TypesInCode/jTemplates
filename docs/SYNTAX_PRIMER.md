@@ -8,7 +8,7 @@ Reference for building apps with j-templates 10.0.2. Every behavioral claim was 
 
 Read Mental model, then Templates and State decorators before writing a component. Check the Traps checklist before shipping.
 
-- **Version:** j-templates 10.0.2. The 8.0.19 claims were tested in jsdom with TypeScript (`experimentalDecorators`). 8.0.21 changed `peek`, how `@Computed` notifies readers, and emitter re-entry. 8.0.23 moved `Bound()` after the first render and added `Connected()`. 8.0.24 fixed dotted projection reads through keyed entities. 8.0.27 batches `StoreAsync` changes. 8.1.0 moved the diff types and `PROJECTION_PREFIX` to `j-templates/Store/Diff`. 8.2.0 rewrote the DiffTree: routes, keyed projections, and projections called with their read values only. 9.0.0 reworked its diffs (`write`, `delete` and `splice` records; each keyed value at one home), and `Patch`, `Push` and `Splice` take a path inside a root. 10.0.0 added `ObservableDiffTree`, `HostPublisher`, `DiffTreeHub` and `DiffTreeEndpoint`, with one config object per tree and store; they replace `PushStore`, `DiffTreeWriter`, `WorkerQueue`, `ConnectWorkerToDiffTree` and `@ComputedAsync`. 10.0.1 added demand roots (`StoreAsync`'s `demand` and `Hold`) and root watches (`StoreSync`'s `watch`). 10.0.2 added promoted projection keys (a projection's `keyFunc`). Unreleased (this branch): `ObservableNode.Snapshot` is reactive, `ObservableNode.JSON` reads a snapshot without subscribing, and stores have `GetSnapshot(key)`; verified in Vitest. The claims for 8.2 on were checked against the test suite, and those marked verified by running them in Vitest with jsdom. Each earlier section was re-verified in jsdom against the version that changed it.
+- **Version:** j-templates 10.0.2. The 8.0.19 claims were tested in jsdom with TypeScript (`experimentalDecorators`). 8.0.21 changed `peek`, how `@Computed` notifies readers, and emitter re-entry. 8.0.23 moved `Bound()` after the first render and added `Connected()`. 8.0.24 fixed dotted projection reads through keyed entities. 8.0.27 batches `StoreAsync` changes. 8.1.0 moved the diff types and `PROJECTION_PREFIX` to `j-templates/Store/Diff`. 8.2.0 rewrote the DiffTree: routes, keyed projections, and projections called with their read values only. 9.0.0 reworked its diffs (`write`, `delete` and `splice` records; each keyed value at one home), and `Patch`, `Push` and `Splice` take a path inside a root. 10.0.0 added `ObservableDiffTree`, `HostPublisher`, `DiffTreeHub` and `DiffTreeEndpoint`, with one config object per tree and store; they replace `PushStore`, `DiffTreeWriter`, `WorkerQueue`, `ConnectWorkerToDiffTree` and `@ComputedAsync`. 10.0.1 added demand roots (`StoreAsync`'s `demand` and `Hold`) and root watches (`StoreSync`'s `watch`). 10.0.2 added promoted projection keys (a projection's `keyFunc`). Unreleased (this branch): `ObservableNode.Snapshot` is reactive, `ObservableNode.JSON` reads a snapshot without subscribing, and stores have `GetSnapshot(key)`; verified in Vitest. Also unreleased: `Thread` (`ThreadDefinition`), work run in slices with an end callback (Scheduling, below); its claims are those of `test/utils/threadDefinition-test*.ts`. The claims for 8.2 on were checked against the test suite, and those marked verified by running them in Vitest with jsdom. Each earlier section was re-verified in jsdom against the version that changed it.
 - **Not verified:** a real browser `Worker` (a structured-clone shim stood in), real focus behavior, and the `docs/`, `examples/` and `src/` folders the package does not ship.
 - **Convention:** `this.x` in examples is a component field decorated with `@Value` or `@State` unless shown otherwise. Imports are omitted after the first example.
 
@@ -47,7 +47,7 @@ npm install j-templates
 
 - **tsconfig:** `"experimentalDecorators": true` and `"useDefineForClassFields": false`.
 - **A build step is required.** The package is ES modules with extension-less relative imports and no `exports` or `type` field. Plain Node fails with `ERR_MODULE_NOT_FOUND`. Use a bundler (Vite, webpack, esbuild) or a TypeScript runner (tsx, Vitest).
-- **`window` must exist at import time** unless `SYNC_SCHEDULING=true`: the scheduler reads `window.requestAnimationFrame`, `setTimeout`, `queueMicrotask` and `requestIdleCallback` when the module loads.
+- **The scheduler reads its timers from the global scope when the module loads** (`setTimeout`, `queueMicrotask`, `requestAnimationFrame`, `requestIdleCallback`), unless `SYNC_SCHEDULING=true`. It loads in a worker, where the last two may be missing; rendering needs a `window`.
 
 **Public exports (verified at runtime):**
 
@@ -55,7 +55,7 @@ npm install j-templates
 | --- | --- |
 | `j-templates` | `Component`, `scope`, `gate`, `peek`, `mapped`; type `vNode` |
 | `j-templates/DOM` | element functions (below), `text`, `fragment`, `CreateRootPropertyAssignment`, `CreateEventAssignment`, `PropertyAssignment`, `EventAssignment` |
-| `j-templates/Utils` | `Value`, `State`, `Computed`, `Scope`, `Watch`, `Inject`, `Destroy`, `Bound`, `Animation`, `AnimationType`, `Injector`, `SubscriptionManager`; types `IDestroyable`, `KeyFilter`, `ISubscriptionMatch` |
+| `j-templates/Utils` | `Value`, `State`, `Computed`, `Scope`, `Watch`, `Inject`, `Destroy`, `Bound`, `Animation`, `AnimationType`, `Injector`, `SubscriptionManager`, `Thread` (the class `ThreadDefinition`); types `IDestroyable`, `KeyFilter`, `ISubscriptionMatch`, `IThreadControls`, `ThreadStatus`, `ThreadEndCallback`, `ThreadWork` |
 | `j-templates/Store` | `ReadStore`, `Store`, `StoreSync`, `StoreAsync`, `ObservableScope`, `ObservableNode`, `Opaque`; types `IStoreOptions`, `IStoreAsyncOptions`, `IStoreSyncOptions` |
 | `j-templates/Store/Diff` | `PROJECTION_PREFIX`, `MESSAGE_PREFIX`, `FollowRoutes`, `DiffTreeEndpoint`; types: the route and projection definitions (`IRouteDefinitions`, `IRouteDefinition`, `IProjectionDefinitions`, `IProjectionDefinition`, `IReadsProjectionDefinition`, `IKeyedProjectionDefinition`, `IKeyFunc`), the tree's `IObservableDiffTreeConfig`, the batch types (`IDiffMethod`, `IDiffMethodBatch`), `DeliveryForm`, `ISubscribeOptions`, `IDiffPost`, `ISnapshotUpdate`, the channel's `IChannel`, `IHostRequest`, `IHostMessage`, `IConnectMessage`, `ISourcesMessage`, `IWorkerLease`, `ILocalLease`, and the endpoint's `IDiffTreeEndpoint` and its option types. Nothing that reads `window`, so a worker bundle can import it. |
 
@@ -913,6 +913,56 @@ By default, rendering is queued and runs in time slices of about 16 ms (microtas
 
 Setting the environment variable `SYNC_SCHEDULING=true` (read from `process.env` once, at import) makes all of this synchronous: the DOM is complete when `Attach` returns and writes apply immediately. It is **off by default**, including in test runners, unless you set it. With it on, batching behavior (such as `@Watch` coalescing) cannot be observed.
 
+### Thread: long work in slices
+
+`Thread` (the class `ThreadDefinition`, in `j-templates/Utils`) runs long work on the same scheduler as rendering, a callback at a time, so other tasks run between its slices. A slice is about 16 ms where there is a `window` and about 50 ms where there isn't (a worker). Its claims are tested in `test/utils/threadDefinition-test-async.ts` and `threadDefinition-test.ts`.
+
+```typescript
+import { Thread } from "j-templates/Utils";
+import type { IThreadControls } from "j-templates/Utils";
+
+const thread = new Thread(rows, (rows: Row[], { schedule, resolve, error }: IThreadControls<number[]>) => {
+  const costs: number[] = [];
+  for (const row of rows)
+    schedule(() => { costs.push(Cost(row)); });   // one piece of work each
+
+  schedule(() => resolve(costs));                 // after the work above: ends the thread
+});
+
+thread.OnEnd((data, status) => {                  // "RESULT" | "CANCELLED" | "ERROR"
+  if (status === "RESULT") Show(data);
+});
+thread.Cancel();                                  // from outside: ends it as CANCELLED
+```
+
+- **Constructor:** `new Thread(...data, callback)`. The callback is called with the data, then the controls `{ schedule, resolve, error }`. The data is passed through, not copied.
+- **`schedule(work)`** adds a piece of work. The slice's time is checked between pieces, so each should take well under a slice: cut loops into a piece per item or per batch. Work scheduled from inside a piece runs before the pieces after it (depth first), so code cut into pieces runs in the order it would have run whole.
+- **`resolve(value)` ends the thread at once** with `RESULT`, and the work it has left is skipped. To end after the work, schedule the call last, as above. Calling it directly in the constructor callback, after scheduling, skips all of that work.
+- **`error(reason)`** ends it with `ERROR`; `thread.Cancel()` ends it with `CANCELLED` and `undefined`. Both skip the work left. A callback running when the thread ends finishes.
+- **A throw** in the constructor callback or in scheduled work ends the thread as `error(thrown)` does.
+- **Work that runs out** without `resolve` ends the thread with `RESULT` and `undefined`.
+- **It ends once.** The first of `resolve`, `error`, `Cancel`, a throw, or the work running out counts; anything after does nothing.
+- **`OnEnd(callback)`** is called with `(data, status)` in the slice the thread ends in. Added to a thread that has already ended, it is called before `OnEnd` returns. A thread can't be awaited: wrap `OnEnd` in a promise if you need one.
+- **Made outside any thread**, the callback runs in the constructor and the scheduled work starts in a microtask. With nothing scheduled, the thread has ended when the constructor returns.
+- **Made inside a thread's work, it nests:** its callback doesn't run in the constructor. It becomes that thread's next work, and what it schedules runs before the work the outer thread has left. Ending the outer thread doesn't end it, and a throw in it ends only it.
+- **Call `schedule` only from the thread's own code**: the constructor callback and the work it schedules. It is the scheduler's `Schedule`, which adds to whichever thread is running.
+- **Under `SYNC_SCHEDULING=true`** the scheduled work runs inside the constructor, so a thread made outside any other has ended when it returns.
+
+A function can take the scheduler as a parameter with a default that runs each piece at once, so the same code runs whole for a caller without a thread:
+
+```typescript
+type Scheduler = (work: () => void) => void;
+function build(rows: Row[], schedule: Scheduler = (work) => work()) {
+  const out: Out[] = [];
+  for (const row of rows) schedule(() => { out.push(convert(row)); });
+  return out;                                     // filled as the pieces run
+}
+new Thread(rows, (rows: Row[], { schedule, resolve }: IThreadControls<Out[]>) => {
+  const out = build(rows, schedule);
+  schedule(() => resolve(out));
+});
+```
+
 ### Errors
 
 There are no error boundaries. What happens depends on where the exception is thrown (all verified):
@@ -1149,6 +1199,8 @@ Component.Attach(document.getElementById("app")!, app({}));
 30) **Projection wildcards match route segments, not root keys.** `"/row/*/name"` works; `"task_*"` throws at construction.
 31) **A demand root reads as undefined until its first post, and is deleted after its readers go.** Only reactive reads subscribe it; code outside a scope holds it with `Hold`.
 32) **A promoted key can't contain `.` or `/`**, and nothing checks: escape keys that might.
+33) **A `Thread`'s `resolve` ends it at once and skips the work left.** Schedule the call after the work (`schedule(() => resolve(value))`); a thread whose work runs out without it ends with `undefined`.
+34) **A `Thread` made inside another thread's work doesn't run its callback in the constructor**, and ending the outer thread doesn't end it.
 
 ## Debugging
 
@@ -1189,6 +1241,9 @@ Component.Attach(document.getElementById("app")!, app({}));
 | `StoreAsync: demand roots need roots…` | `demand` given without `roots` | list the roots the store always receives |
 | A demand root stays undefined | it's read outside a scope, or its first post hasn't arrived | read it in a scope, or `Hold` it; render a loading state until it arrives |
 | `Duplicate keys found in projection output` | a projection's `keyFunc` keys two values of one output the same | make the keys unique in the output |
+| A `Thread` ends with an empty or half-built result, and its scheduled work never runs | `resolve` was called directly after scheduling, which ends the thread at once | `schedule(() => resolve(value))` as the last piece |
+| A `Thread`'s `OnEnd` gets `undefined` with `RESULT` | its work ran out without `resolve` | resolve with the value in the last piece |
+| The page or worker stalls while a `Thread` runs | a piece of its work takes longer than a slice | cut the piece into a piece per item or per batch |
 | `watchCallback must be provided when passing watch properties` | `StoreSync` given `watch` without `watchCallback` | pass both |
 
 ## Corrections from the v5 primer

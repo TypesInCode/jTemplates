@@ -2,7 +2,7 @@ import { JsonDiffIdentityFunc, JsonDiffInto, JsonDiffResult, JsonDiffStrategyFun
 import { Snapshot } from '../Tree/snapshot';
 import { IKeyFunc, IRouteDefinitions } from './utils/diffTree.types';
 import { ApplyRecords, ApplyValueToPath, SpliceValueAtPath, WriteContext } from './utils/homes';
-import { JoinPaths, PROJECTION_PREFIX, ROOT_ROUTE, SplitRouteAndPath } from './utils/paths';
+import { JoinPaths, PROJECTION_PREFIX, ROOT_ROUTE, SplitRouteAndPath, STATUS_PREFIX } from './utils/paths';
 import { Projections } from './utils/projections';
 import { RouteInstances } from './utils/routes';
 import { DeleteRouteState, KeyUnchanged, ReadPath, ReadSnapshot, Remove } from './utils/state';
@@ -28,7 +28,7 @@ export class DiffTree {
 
   constructor(keyFunc?: IKeyFunc, routeDefinitions: IRouteDefinitions = {}) {
     this.routes = new RouteInstances(keyFunc, routeDefinitions);
-    this.projections = new Projections(this.snapshot, this.rootState, this.routes);
+    this.projections = new Projections(this.snapshot, this.rootState, this.routes, () => this.Settled());
     this.writeContext = {
       snapshot: this.snapshot,
       root: this.rootState,
@@ -121,7 +121,7 @@ export class DiffTree {
 
   /**
    * Deletes a route: its state, its child routes and projection outputs, and its route
-   * instances. The projection order is rebuilt on the next `RunProjections`, so deleting
+   * instances; the jobs its projections are running are cancelled. The projection order is rebuilt on the next `RunProjections`, so deleting
    * several routes in a row sorts once.
    * @param routePath The route to delete, e.g. `/channel/1/`
    * @throws When the path is the root route or has a property path, e.g. `/channel/1/name`
@@ -133,6 +133,7 @@ export class DiffTree {
     if (propertyPath || fullRoute === ROOT_ROUTE)
       throw new Error(`Unable to delete ${routePath}: only a non-root route path, e.g. /channel/1/, can be deleted.`);
 
+    this.projections.CancelJobs(fullRoute);
     DeleteRouteState(this.snapshot, this.rootState, fullRoute);
     this.routes.Delete(fullRoute);
   }
@@ -187,11 +188,23 @@ export class DiffTree {
       this.opaque.add(keys[x]);
   }
 
-  /** Runs every projection of every route instance; see `Projections.Run` */
+  /**
+   * Runs every projection of every route instance; see `Projections.Run`. A projection that
+   * returns a thread started a job: its output is written when the thread ends, outside this,
+   * and `Settled` is called then. Each root projection's status (`IProjectionStatus`) is kept at
+   * `$status_<key>`: written here and when a job settles, only when it changed.
+   */
   RunProjections() {
     this.BeforeChange();
     this.projections.Run();
   }
+
+  /**
+   * Runs after a job's thread ended outside `RunProjections`, with its output written or its
+   * error kept. The projections that read it haven't run, and nothing is committed: both are the
+   * owner's to do (`ObservableDiffTree.OnSettled`).
+   */
+  protected Settled() { }
 
   /**
    * Runs before every change to the tree's state: each write, splice, applied diff, deleted route
@@ -315,8 +328,11 @@ function CommitIdentity(keyFunc: IKeyFunc | undefined): JsonDiffIdentityFunc | u
   };
 }
 
-/** Projection outputs are written only by RunProjections */
+/** Projection outputs and statuses are written only by the tree */
 function AssertWritable(propertyPath: string) {
   if (propertyPath.startsWith(PROJECTION_PREFIX))
     throw new Error(`${PROJECTION_PREFIX} keys are read-only.`);
+
+  if (propertyPath.startsWith(STATUS_PREFIX))
+    throw new Error(`${STATUS_PREFIX} keys are read-only.`);
 }

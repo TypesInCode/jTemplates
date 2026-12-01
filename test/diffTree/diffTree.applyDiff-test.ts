@@ -60,8 +60,8 @@ describe("DiffTree.ApplyDiff: one tree following another in a follow route", () 
     const { source, follower, followerPosts } = Follow({ roots: ["rows", "o_*"] });
     source.WritePath("rows", ROWS);
     source.Commit();
-    expect(follower.CommittedKeys()).toEqual(["$projection_count"]);
-    expect(followerPosts.flatMap(p => p.diff.map(r => r.path[0]))).toEqual(["$projection_count"]);
+    expect(follower.CommittedKeys()).toEqual(["$projection_count", "$status_count"]);
+    expect(followerPosts.flatMap(p => p.diff.map(r => r.path[0]))).toEqual(["$projection_count", "$status_count"]);
   });
 
   it("applies splices, moves included, and deletes of a property and of a root", () => {

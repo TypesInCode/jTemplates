@@ -857,7 +857,11 @@ describe("DiffTree", () => {
       tree.WritePath("/channel/1/name", "test");
       tree.RunProjections();
 
-      expect(tree.Commit()).toEqual([{ type: "write", path: ["$projection_summary"], value: "TEST" }]);
+      // The root projection's output, and its status on the first run; nothing of the route's
+      expect(tree.Commit()).toEqual([
+        { type: "write", path: ["$projection_summary"], value: "TEST" },
+        { type: "write", path: ["$status_summary"], value: { state: "ready" } },
+      ]);
     });
 
     it("Projection cycle throws", () => {
@@ -1884,7 +1888,7 @@ describe("DiffTree", () => {
       Run(tree, { x: { v: 1 }, y: [1, 2] });
 
       expect(Object.keys(tree.Committed("$projection_out") as object)).toEqual(["x", "y"]);
-      expect(tree.CommittedKeys().sort()).toEqual(["$projection_out", "src"]);
+      expect(tree.CommittedKeys().sort()).toEqual(["$projection_out", "$status_out", "src"]);
     });
   });
 });

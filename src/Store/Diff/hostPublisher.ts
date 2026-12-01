@@ -28,7 +28,8 @@ export interface IHost {
  * - `jt-serve` / `jt-unserve`: from a `DiffTreeHub`, a lease's port to serve, or to stop serving.
  *
  * The worker's own work commits on the same publisher, and its commits reach every subscriber
- * without a round trip.
+ * without a round trip. When a job of the tree's settles (`ObservableDiffTree.OnSettled`), the host
+ * runs the projections and commits, so its output and what reads it are posted.
  *
  * @example
  * // worker entry
@@ -113,9 +114,18 @@ export function HostPublisher(publisher: ObservableDiffTree, scope: IChannel): I
   Serve(scope);
   // A hub's jt-connect ports can arrive before the worker's OnConnect handlers are registered
   ListenForConnections(scope);
+  const stopSettled = publisher.OnSettled(() => {
+    try {
+      publisher.RunProjections();
+    }
+    finally {
+      publisher.Commit();
+    }
+  });
   return {
     Serve,
     Stop() {
+      stopSettled();
       for (const stop of Array.from(served.values()))
         stop();
     },
